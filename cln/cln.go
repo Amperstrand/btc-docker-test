@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/mount"
@@ -119,28 +120,38 @@ func NewCLN(ctx context.Context, bitcoind *btcdocker.Bitcoind) (*CLN, error) {
 		return nil, err
 	}
 
-	_, reader, err := container.Exec(ctx, []string{
-		"lightning-cli",
-		"--rpc-file", "/home/clightning/.lightning/regtest/lightning-rpc",
-		"--regtest",
-		"createrune",
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	response, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, err
-	}
-
 	var runeResponse struct {
 		Rune string `json:"rune"`
 	}
 
-	start := strings.IndexByte(string(response), '{')
-	if err := json.Unmarshal(response[start:], &runeResponse); err != nil {
-		return nil, err
+	var response []byte
+	for range 10 {
+		_, reader, err := container.Exec(ctx, []string{
+			"lightning-cli",
+			"--rpc-file", "/home/clightning/.lightning/regtest/lightning-rpc",
+			"--regtest",
+			"createrune",
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		response, err = io.ReadAll(reader)
+		if err != nil {
+			return nil, err
+		}
+
+		start := strings.IndexByte(string(response), '{')
+		if start != -1 {
+			if err := json.Unmarshal(response[start:], &runeResponse); err == nil {
+				break
+			}
+		}
+		time.Sleep(time.Second)
+	}
+
+	if runeResponse.Rune == "" {
+		return nil, fmt.Errorf("createrune failed: no rune in response: %s", string(response))
 	}
 
 	cln := &CLN{
